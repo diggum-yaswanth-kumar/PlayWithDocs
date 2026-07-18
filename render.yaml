@@ -1,0 +1,64 @@
+# Render Blueprint — ONE service running the web server, the background worker,
+# and every PDF binary from the Dockerfile.
+#
+# Deploy: push this repo → Render → New → Blueprint → pick the repo →
+#         paste OPENROUTER_API_KEY when prompted.
+#
+# ---------------------------------------------------------------------------
+# PLAN CHOICE — read this before deploying
+# ---------------------------------------------------------------------------
+# The image bundles LibreOffice, Ghostscript, Tesseract and Chromium. Those are
+# memory-hungry: a LibreOffice conversion or a Chromium page render can each
+# want 300–500 MB on its own, on top of Next.js and the worker.
+#
+#   free    (512 MB) — the app boots and the ~20 pure-JS tools work fine, but
+#                      Office conversions, HTML→PDF and OCR on large files can
+#                      be OOM-killed. Also spins down after ~15 min idle, so the
+#                      first request afterwards is slow (large image = slow cold
+#                      start). Fine for trying it out.
+#   starter (512 MB, always on) — no spin-down, same memory ceiling.
+#   standard (2 GB) — RECOMMENDED if you want every tool reliable under real use.
+#
+# Start on free; if Office/HTML conversions fail with no error in the logs
+# (a silent OOM kill), that is the memory ceiling — move up a plan.
+services:
+  - type: web
+    name: playwithdocs
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: SESSION_SECRET
+        generateValue: true # Render generates a strong random secret
+      - key: APP_URL
+        sync: false # set to your Render URL after first deploy, e.g. https://playwithdocs.onrender.com
+      - key: AI_ENABLED
+        value: "true"
+      - key: OPENROUTER_API_KEY
+        sync: false # paste in the dashboard — never commit this
+      - key: OPENROUTER_DEFAULT_MODEL
+        value: cohere/north-mini-code:free
+      - key: MAX_UPLOAD_MB
+        value: "50" # lower than local: a 100 MB file is hard to process in 512 MB
+      - key: MAX_JOB_MB
+        value: "150"
+      - key: FILE_RETENTION_HOURS
+        value: "24"
+      - key: WORKER_CONCURRENCY
+        value: "1" # one job at a time; two LibreOffice runs will not fit
+      - key: JOB_TIMEOUT_MS
+        value: "300000" # 5 min — a cold LibreOffice start is slow on shared CPU
+      # Keep Node's heap well under the instance limit so the OOM killer takes
+      # a single job rather than the whole container.
+      - key: NODE_OPTIONS
+        value: "--max-old-space-size=384"
+    # --- Persistence (optional; requires a paid plan) ---
+    # Without a disk, /data is ephemeral: the SQLite DB and uploads are wiped on
+    # every deploy and restart. That is acceptable here — uploads auto-expire
+    # after FILE_RETENTION_HOURS anyway, and there are no user accounts to lose.
+    # Uncomment to keep job history across deploys:
+    # disk:
+    #   name: playwithdocs-data
+    #   mountPath: /data
+    #   sizeGB: 1

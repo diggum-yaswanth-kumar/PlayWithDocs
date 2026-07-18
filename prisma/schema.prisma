@@ -1,0 +1,131 @@
+// PlayWithDocs — Prisma schema.
+//
+// There is no User model: the app has no accounts. Every row is scoped to an
+// anonymous, HMAC-signed session cookie (`sessionId`).
+//
+// SQLite notes: the connector supports neither enums nor Json columns, so
+// status fields are plain strings validated in code (see src/types), and
+// structured payloads (options, tool calls, attachments) are JSON-serialized
+// strings owned by a single writer each.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+/// An uploaded or generated file on local disk under STORAGE_DIR/<sessionId>/.
+model File {
+  id           String  @id @default(cuid())
+  sessionId    String
+  /// Name the user uploaded — display only, never used on the filesystem.
+  originalName String
+  /// Sanitized, collision-free name on disk (nanoid + sniffed extension).
+  storedName   String  @unique
+  mimeType     String
+  size         Int
+  /// Coarse kind derived from magic bytes: pdf|word|excel|powerpoint|image|text|archive.
+  kind         String
+  /// "upload" (user provided) or "result" (produced by a job).
+  source       String  @default("upload")
+  pageCount    Int?
+  /// Relative path of the generated preview under STORAGE_DIR, if any.
+  thumbnailPath String?
+
+  producedByJobId String?
+  producedByJob   Job?    @relation("JobOutputs", fields: [producedByJobId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  /// Swept by the retention worker after this instant.
+  expiresAt DateTime
+
+  @@index([sessionId, createdAt])
+  @@index([expiresAt])
+}
+
+/// One tool execution. Created PENDING; the background worker claims it,
+/// reports progress, and attaches output File rows on completion.
+model Job {
+  id        String @id @default(cuid())
+  sessionId String
+  /// ToolId from the registry, e.g. "compress".
+  tool      String
+  /// PENDING | PROCESSING | COMPLETED | FAILED | CANCELLED
+  status    String @default("PENDING")
+
+  /// JSON: tool options, already validated against the tool's Zod schema.
+  options      String @default("{}")
+  /// JSON: ordered array of input File ids.
+  inputFileIds String @default("[]")
+
+  progress Int     @default(0)
+  stage    String?
+  error    String?
+  attempts Int     @default(0)
+
+  outputs File[] @relation("JobOutputs")
+
+  createdAt  DateTime  @default(now())
+  startedAt  DateTime?
+  finishedAt DateTime?
+
+  @@index([sessionId, createdAt])
+  @@index([status, createdAt])
+}
+
+/// Immutable audit trail shown on the History page.
+model History {
+  id        String  @id @default(cuid())
+  sessionId String
+  /// upload | download | delete | job_created | job_completed | job_failed | ai_message
+  action    String
+  tool      String?
+  jobId     String?
+  summary   String
+  /// JSON blob for anything extra (file names, sizes, model used…).
+  metadata  String  @default("{}")
+  createdAt DateTime @default(now())
+
+  @@index([sessionId, createdAt])
+}
+
+/// AI assistant conversations (Phase 2c). Stored now so the schema never
+/// needs a breaking migration.
+model Conversation {
+  id        String    @id @default(cuid())
+  sessionId String
+  title     String    @default("New chat")
+  /// OpenRouter model id used for this conversation; null = instance default.
+  model     String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  messages  Message[]
+
+  @@index([sessionId, updatedAt])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  /// system | user | assistant | tool
+  role        String
+  content     String
+  /// JSON: ChatAttachment[]
+  attachments String @default("[]")
+  /// JSON: ToolCall[] requested by the assistant on this turn.
+  toolCalls   String @default("[]")
+  createdAt   DateTime @default(now())
+
+  @@index([conversationId, createdAt])
+}
+
+/// Instance-wide key/value settings (e.g. the runtime-selected AI model).
+model Setting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}

@@ -1,0 +1,24 @@
+# Local / VPS deployment. Render does NOT use this file — it builds the
+# Dockerfile directly (see render.yaml). Use this for `docker compose up` on
+# your own machine or a VPS.
+services:
+  playwithdocs:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      SESSION_SECRET: "change-me-to-a-32-byte-random-string"
+      APP_URL: "http://localhost:3000"
+      AI_ENABLED: "true"
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
+      OPENROUTER_DEFAULT_MODEL: "cohere/north-mini-code:free"
+      WORKER_CONCURRENCY: "2"
+    volumes:
+      # Persist SQLite DB + uploads across restarts.
+      - playwithdocs-data:/data
+    restart: unless-stopped
+
+volumes:
+  playwithdocs-data:

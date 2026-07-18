@@ -1,0 +1,16 @@
+node_modules
+.next
+.git
+.gitignore
+uploads
+tmp
+*.db
+*.db-journal
+prisma/dev.db
+.env
+.env*.local
+npm-debug.log*
+README.md
+.vscode
+.idea
+coverage
